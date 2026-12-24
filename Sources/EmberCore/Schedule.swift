@@ -3,7 +3,7 @@ import Foundation
 public struct Look: Codable, Equatable, Sendable {
     /// Position on `Spectrum`.
     public var position: Double
-    /// Remaps colors so nothing on screen is blue, at any warmth. Otherwise colors are only warmed.
+    /// Runs the blue light filter, at any warmth. Otherwise colors are only warmed.
     public var blocksBlue: Bool
 
     public init(position: Double, blocksBlue: Bool = false) {

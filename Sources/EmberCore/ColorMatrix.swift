@@ -9,14 +9,6 @@ public struct ColorMatrix: Equatable, Sendable {
         m = row(r) + row(g) + row(b) + [0, 0, 0, 1, 0]
     }
 
-    /// Part of the way from "no change" to this matrix.
-    func faded(_ k: Float) -> ColorMatrix {
-        let same = ColorMatrix(r: [1, 0, 0, 0], g: [0, 1, 0, 0], b: [0, 0, 1, 0])
-        var out = self
-        out.m = zip(same.m, m).map { $0 + ($1 - $0) * k }
-        return out
-    }
-
     /// Multiplies the output channels.
     func scaled(_ r: Float, _ g: Float, _ b: Float) -> ColorMatrix {
         var out = self

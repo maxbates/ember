@@ -154,6 +154,11 @@ final class AppModel: ObservableObject {
     }
 
     func setHues(_ h: Double) { change(.drag) { $0.hues = h } }
+    func setFilterStrength(_ s: Double) {
+        change(.drag) { $0.filterStrength = s }
+        shown.block = target.block
+        retarget(.drag)
+    }
     func toggleFlip() { change { $0.toggleInvert(systemIsDark: systemIsDark) } }
 
     func toggleOn() {

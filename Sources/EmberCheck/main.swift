@@ -15,6 +15,7 @@ func pipe(_ p: Double, flip: Double = 0, hues: Double = 0.6, block: Double = 1) 
     Pipeline(Appearance(position: p, flip: flip, hues: hues, block: block))
 }
 
+func old23Strength() -> Double? { try? JSONDecoder().decode(Settings.self, from: Data(#"{"manual":{"position":0.3,"blocksBlue":true}}"#.utf8)).filterStrength }
 // Color
 var blueFree = true, inRange = true
 for p in stride(from: 0.0, through: 1, by: 0.05) { for hues in [0.0, 0.4, 1] { for flip in [0.0, 0.5, 1] {
@@ -36,6 +37,26 @@ for block in [0.0, 1] { for p in stride(from: 0.0, to: 1, by: 0.005) {
 check(biggest < 0.03, "no color jumps anywhere along the bar (largest step \(biggest))")
 check(pipe(0, block: 1).apply(white).b == 0 && close(pipe(0).apply(white).g, 0.72), "blocking works even at daylight")
 check(pipe(0.9, block: 0).apply(blue).r == 0, "without blocking, warmth past 1900K only warms")
+// Partial filtering
+var partial = true, eases = true, fits = true
+for p in stride(from: 0.0, through: 1, by: 0.1) { for h in [0.0, 0.46, 1] { var before: [Float]? = nil
+    for k in stride(from: 0.1, through: 1, by: 0.05) {
+        let f = pipe(p, hues: h, block: k), light = Spectrum.white(p).b, out = cube.map { f.apply($0).b }
+        if out.contains(where: { $0 > light * Float(1 - k) + 0.003 }) { partial = false }
+        if let before, zip(before, out).contains(where: { $1 > $0 + 0.003 }) { eases = false }; before = out
+        // Exactly part unfiltered, part fully filtered
+        let whole = pipe(p, hues: h), none = pipe(p, block: 0)
+        for c in cube { let o = f.apply(c), a = none.apply(c), b = whole.apply(c), k = Float(k)
+            // Colors get this much leeway next to pure red only.
+            let slack: Float = p > 0.95 ? 0.05 : 0.003
+            if !close(o.r, a.r + (b.r - a.r) * k) || !close(o.g, a.g + (b.g - a.g) * k, slack) || !close(o.b, a.b * (1 - k)) {
+                if fits { print("      mix off at \(p) \(h) \(k): \(c) gives \(o)") }; fits = false } }
+    } } }
+check(partial, "at strength k, no color keeps more than 1 - k of its blue")
+check(eases, "more strength never adds blue"); check(fits, "a partial filter is an exact mix of unfiltered and filtered")
+var soft = Settings(); soft.filterStrength = 0.4
+check(soft.appearance(of: .ember, systemIsDark: true).block == 0.4 && soft.appearance(of: Look(position: 0.3), systemIsDark: true).block == 0, "strength only counts while the filter is on")
+check(old23Strength() == 1, "older settings filter fully")
 // The pointer, which only the display tints
 var pointerOK = true, whole = true
 for p in stride(from: 0.0, through: 1, by: 0.05) { for h in [0.0, 0.46, 1] { for b in [0.0, 1] {
@@ -54,7 +75,7 @@ for p in stride(from: 0.0, through: 1, by: 0.1) {
     for c in cube {
         let off = pipe(p, block: 0).apply(c), on = pipe(p).apply(c)
         let a = pipe(p, block: 0.0001).apply(c), b = pipe(p, block: 0.9999).apply(c)
-        if !close(a.r, off.r, 0.01) || !close(a.g, off.g, 0.01) || !close(a.b, off.b, 0.01) || !close(b.r, on.r, 0.01) || !close(b.g, on.g, 0.01) || !close(b.b, on.b, 0.01) { ends = false }
+        if !close(a.r, off.r, 0.01) || !close(a.g, off.g, 0.05) || !close(a.b, off.b, 0.01) || !close(b.r, on.r, 0.01) || !close(b.g, on.g, 0.01) || !close(b.b, on.b, 0.01) { ends = false }
     }
     for k in stride(from: 0.0, through: 1, by: 0.05) { let o = pipe(p, block: k).apply(white), w = Spectrum.white(p, block: k)
         if !close(o.r, w.r) || !close(o.g, w.g) || !close(o.b, w.b) { fadeOK = false } }

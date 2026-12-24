@@ -12,6 +12,7 @@ extension NSWindow.Level {
 private final class OverlayWindow: NSWindow {
     private let base = BackdropFilter.makeLayer()
     private let tint = BackdropFilter.makeLayer()
+    private let finish = BackdropFilter.makeLayer()
 
     init(screen: NSScreen) {
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -34,7 +35,7 @@ private final class OverlayWindow: NSWindow {
         let view = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
         view.layer = CALayer()
         view.wantsLayer = true
-        for layer in [base, tint].compactMap({ $0 }) {
+        for layer in [base, tint, finish].compactMap({ $0 }) {
             layer.frame = view.bounds
             view.layer?.addSublayer(layer)
         }
@@ -53,6 +54,9 @@ private final class OverlayWindow: NSWindow {
         base?.filters = BackdropFilter.filters(p.base)
         tint?.isHidden = p.tint.isEmpty
         tint?.filters = BackdropFilter.filters(p.tint)
+        tint?.opacity = p.strength
+        finish?.isHidden = p.finish.isEmpty
+        finish?.filters = BackdropFilter.filters(p.finish)
         CATransaction.commit()
     }
 }

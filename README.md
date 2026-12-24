@@ -2,8 +2,9 @@
 
 ![Ember going from daylight to yellow, red and ember with keyboard shortcuts](docs/demo.gif)
 
-A Mac menu bar app that takes blue light off the screen, from a gentle evening warmth to pure red
-on black.
+Ember is a Mac menu bar app that works like the built-in Night Shift, but gives you more control and
+goes all the way to red. It also replaces f.lux, with better red support and a blue light filter you
+can set from partial to total.
 
 ## Install
 
@@ -30,11 +31,12 @@ the Trash.
 - **The color bar** runs from daylight through candlelight to pure red.
 - **E, R and Y** under the bar are fixed points. Click one to use it, drag it to set it. Nothing else
   moves them.
-- **Filter blue light** remaps colors so that nothing is blue, at any warmth. Without it, colors are only
+- **Hue range** sets how far apart filtered colors stay, from a single hue to red through gold.
+- **Filter blue light** remaps colors into reds and golds, at any warmth. Without it, colors are only
   warmed, and blue text gets hard to read as the screen gets redder.
-- **Hue range** sets how far apart colors stay while blue is blocked, from a single hue to red
-  through gold.
-- **Flip light screens to dark** works while blue is blocked. It follows macOS dark mode until you
+- **Strength** sets how much the filter takes out. At 100% nothing on screen is blue. At 50%, colors
+  are halfway between warmed and filtered.
+- **Flip light screens to dark** works while the filter is on. It follows macOS dark mode until you
   change it.
 
 Shortcuts, all with Control-Option-Command. With a schedule on, changes to the color last until the
@@ -42,8 +44,8 @@ next part of the day.
 
 | Key | Action |
 | --- | --- |
-| E | Ember point: deep red, blue blocked |
-| R | Red point: lighter red, blue blocked |
+| E | Ember point: deep red, blue light filtered |
+| R | Red point: lighter red, blue light filtered |
 | Y | Yellow point: warmed only |
 | T | Filter blue light on or off |
 | [ and ] | Redder, cooler |
@@ -64,8 +66,9 @@ between them.
 
 - **Warming** scales red, green and blue by the color of a glowing object, from 6500K to 1900K, then
   on to pure red. This is a white point shift, the same kind of change Night Shift makes.
-- **Blocking blue** remaps colors: lightness becomes red, and hue is squeezed between red and gold.
-  Blue text stays readable because its lightness is kept instead of being filtered out.
+- **Filtering blue light** remaps colors: lightness becomes red, and hue is squeezed between red and gold.
+  Blue text stays readable because its lightness is kept instead of being thrown away.
+  At partial strength, the filtered screen is laid over the warmed one.
 
 Build it with `./scripts/build-app.sh`, which needs only the Xcode command line tools.
 

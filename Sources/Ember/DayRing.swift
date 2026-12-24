@@ -70,7 +70,7 @@ struct DayRing: View {
         let since = gap(Double(s[current].minute), m), until = gap(m, Double(s[next].minute))
         func mix(_ other: Period, _ k: Double) -> (position: Double, block: Double) {
             let a = s[current].look, b = s[other].look
-            let block = (a.blocksBlue ? 1.0 : 0, b.blocksBlue ? 1.0 : 0)
+            let block = (model.settings.block(a), model.settings.block(b))
             return (a.position + (b.position - a.position) * k, block.0 + (block.1 - block.0) * k)
         }
         if since < half { return mix(previous, 0.5 - since / half / 2) }
@@ -174,14 +174,15 @@ struct DayRing: View {
     private var title: String {
         if let dragging { return model.settings.schedule[dragging].minute.asTime }
         if !model.settings.isOn && !model.isPreviewing && model.dragged == nil { return "Off" }
-        return Spectrum.name(model.look.position, blocked: model.look.blocksBlue)
+        return Spectrum.name(model.look.position, blocked: model.settings.block(model.look) > 0.5)
     }
 
     private var subtitle: String {
         if let dragging { return "\(dragging.name) starts" }
         let l = model.look, p = l.position
         if !l.changesColor { return "No change" }
-        return l.blocksBlue || p >= Spectrum.candlelight ? "No blue light" : "\(Int((Spectrum.kelvin(p) / 50).rounded()) * 50)K"
+        if l.blocksBlue { return "Blue filter \(Int((model.settings.filterStrength * 100).rounded()))%" }
+        return p > Spectrum.candlelight ? "Below 1900K" : "\(Int((Spectrum.kelvin(p) / 50).rounded()) * 50)K"
     }
 }
 

@@ -4,7 +4,7 @@ import SwiftUI
 /// The whole app on one surface. Nothing appears, disappears or changes size.
 struct CanvasView: View {
     @ObservedObject var model: AppModel
-    static let size = CGSize(width: 324, height: 650)
+    static let size = CGSize(width: 324, height: 698)
 
     private var theme: Theme { Theme(model.shown) }
     @State private var hovered: Point?
@@ -16,8 +16,10 @@ struct CanvasView: View {
             periods.padding(.top, 14)
             status.padding(.top, 8)
             spectrum.padding(.top, 14)
-            hues.padding(.top, 20)
-            Rectangle().fill(theme.raised).frame(height: 1).padding(.vertical, 16)
+            hues.padding(.top, 12)
+            divider
+            filter
+            divider
             switches
             Spacer(minLength: 0)
             footer
@@ -42,7 +44,7 @@ struct CanvasView: View {
                 Button { model.select(p) } label: {
                     VStack(spacing: 2) {
                         HStack(spacing: 5) {
-                            Circle().fill(theme.spectrum(point.look.position, block: point.look.blocksBlue ? 1 : 0)).frame(width: 7, height: 7)
+                            Circle().fill(theme.spectrum(point.look.position, block: model.settings.block(point.look))).frame(width: 7, height: 7)
                             Text(p.name).foregroundStyle(theme.primary)
                         }
                         Text(point.minute.asTime)
@@ -92,7 +94,7 @@ struct CanvasView: View {
 
     private var spectrum: some View {
         VStack(spacing: 3) {
-            TrackSlider(name: "Color", valueText: Spectrum.name(model.look.position, blocked: model.look.blocksBlue),
+            TrackSlider(name: "Color", valueText: Spectrum.name(model.look.position, blocked: model.settings.block(model.look) > 0.5),
                         value: 1 - model.look.position, height: Self.barHeight,
                         set: { model.setPosition(1 - $0) }) {
                 LinearGradient(stops: (0...40).map {
@@ -145,15 +147,42 @@ struct CanvasView: View {
     }
 
     private var hues: some View {
-        HStack(spacing: 8) {
-            Text("Hue range").foregroundStyle(theme.primary).frame(width: 78, alignment: .leading)
+        row("Hue range") {
             let r = Pipeline.hueRange(model.shown)
-            TrackSlider(name: "Hue range", valueText: "\(Int((model.settings.hues * 100).rounded()))%",
+            TrackSlider(name: "Hue range", valueText: percent(model.settings.hues),
                         value: model.settings.hues, set: model.setHues) {
                 LinearGradient(colors: [r.low, r.mid, r.high].map { theme.asShown(RGB(1, $0, 0), 0.9) },
                                startPoint: .leading, endPoint: .trailing)
             }
+        }
+        .disabled(!model.look.blocksBlue)
+    }
+
+    // MARK: Filter
+
+    private var divider: some View { Rectangle().fill(theme.raised).frame(height: 1).padding(.vertical, 16) }
+
+    private var filter: some View {
+        VStack(spacing: 11) {
+            Switch(title: "Filter blue light", isOn: model.look.blocksBlue, shortcut: .block, action: model.toggleBlock)
+            row("Strength") {
+                let range = Settings.strengthRange, span = range.upperBound - range.lowerBound
+                TrackSlider(name: "Filter strength", valueText: percent(model.settings.filterStrength),
+                            value: (model.settings.filterStrength - range.lowerBound) / span,
+                            set: { model.setFilterStrength(range.lowerBound + $0 * span) }) {
+                    LinearGradient(colors: [theme.raised, theme.light(0.9)], startPoint: .leading, endPoint: .trailing)
+                }
+            }
             .disabled(!model.look.blocksBlue)
+        }
+    }
+
+    private func percent(_ v: Double) -> String { "\(Int((v * 100).rounded()))%" }
+
+    private func row(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text(title).foregroundStyle(theme.primary).frame(width: 78, alignment: .leading)
+            content()
         }
     }
 
@@ -161,10 +190,9 @@ struct CanvasView: View {
 
     private var switches: some View {
         VStack(spacing: 11) {
-            Switch(title: "Follow schedule", isOn: model.settings.schedule.enabled, action: model.toggleSchedule)
-            Switch(title: "Filter blue light", isOn: model.look.blocksBlue, shortcut: .block, action: model.toggleBlock)
             Switch(title: "Flip light screens to dark", isOn: model.isFlipped, shortcut: .flip, action: model.toggleFlip)
                 .disabled(!model.look.blocksBlue)
+            Switch(title: "Follow schedule", isOn: model.settings.schedule.enabled, action: model.toggleSchedule)
             Switch(title: "Open at login", isOn: model.launchesAtLogin) { model.setLaunchAtLogin(!model.launchesAtLogin) }
         }
     }

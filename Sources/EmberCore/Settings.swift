@@ -54,6 +54,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var override: Look?
     /// How far apart colors spread between red and yellow with blue blocked: 0 is a single hue.
     public var hues = 0.6
+    /// How much of the blue the filter takes out while it's on. 1 is all of it.
+    public var filterStrength = 1.0
+    public static let strengthRange = 0.1...1.0
     /// Flips light screens to dark while blue is blocked.
     public var invert = InvertMode.auto
 
@@ -87,8 +90,11 @@ public struct Settings: Codable, Equatable, Sendable {
     public func appearance(of l: Look, systemIsDark: Bool) -> Appearance {
         let flip = l.blocksBlue && invertsLightScreens(systemIsDark: systemIsDark)
         return Appearance(position: l.position, flip: flip ? 1 : 0, hues: hues,
-                          block: l.blocksBlue ? 1 : 0)
+                          block: block(l))
     }
+
+    /// How much blue is filtered in a look, from 0 to 1.
+    public func block(_ l: Look) -> Double { l.blocksBlue ? filterStrength : 0 }
 
     // MARK: Changes from the panel, which are kept
 
@@ -190,6 +196,7 @@ extension Settings {
         try read(.schedule, &schedule)
         override = try c.decodeIfPresent(Look.self, forKey: .override)
         try read(.hues, &hues)
+        try read(.filterStrength, &filterStrength)
         try read(.invert, &invert)
         if c.contains(.points) {
             try read(.points, &points)

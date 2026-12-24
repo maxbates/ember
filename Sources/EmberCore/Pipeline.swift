@@ -5,11 +5,15 @@
 /// it does as much of the warming as it can without holding back any color, and the filters make up
 /// the difference.
 ///
-/// `base` flips light to dark and warms. With blue blocked, `tint` instead moves all colors
-/// into the red-yellow range, which decides the warmth as well.
+/// `base` flips light to dark. With the blue light filter on, `tint` moves all colors into the
+/// red-yellow range and is laid over the unfiltered screen, more or less opaque depending on the
+/// filter's strength. `finish` then makes use of the display's full range.
 public struct Pipeline: Equatable, Sendable {
     public var base: [ColorMatrix] = []
     public var tint: [ColorMatrix] = []
+    /// Opacity of `tint`.
+    public var strength: Float = 0
+    public var finish: [ColorMatrix] = []
     /// Multipliers for red, green and blue in the display's gamma tables.
     public var display = RGB(1, 1, 1)
 
@@ -29,36 +33,17 @@ public struct Pipeline: Equatable, Sendable {
                 b: [-2 * f * wr, -2 * f * wg, 1 - 2 * f * wb, f]))
         }
 
-        let block = Float(a.block)
         let warm = Spectrum.white(a.position)
-        // Warming hands over to the tint as blocking fades in.
-        let gains = RGB(1, warm.g + (1 - warm.g) * block, warm.b + (1 - warm.b) * block)
-        guard block > 0 else {
-            // Plain warming needs no filter at all.
-            display = gains
-            return
-        }
-        let warming = ColorMatrix(r: [1, 0, 0, 0], g: [0, gains.g, 0, 0], b: [0, 0, gains.b, 0])
-        defer {
-            // Nothing on screen gets brighter than this in each channel. Colors reach their
-            // extremes at the corners of the color cube.
-            var most = RGB(0, 0, 0)
-            for i in 0..<8 {
-                let corner = RGB(Float(i & 1), Float(i >> 1 & 1), Float(i >> 2))
-                let out = ([warming] + tint).reduce(corner) { $1.apply($0) }
-                most = RGB(max(most.r, out.r), max(most.g, out.g), max(most.b, out.b))
-            }
-            display = most
-            func undo(_ v: Float) -> Float { v > 0.001 ? 1 / v : 1 }
-            tint[1] = tint[1].scaled(undo(most.r), undo(most.g), undo(most.b))
-        }
-        if block < 1 { base.append(warming) }
+        display = warm
+        strength = Float(a.block)
+        // Plain warming needs no filter at all.
+        guard strength > 0 else { return }
 
         // Stage 1 splits a color into lightness, "coolness" and "warmth". Grays have neither;
         // clamping at 0 leaves only one of the two for any other color, and neither can
         // exceed lightness.
         let cool = wg + wb
-        let split = ColorMatrix(
+        var split = ColorMatrix(
             r: [wr, wg, wb, 0],
             g: [-cool, wg, wb, 0],
             b: [wr, -wr * wg / cool, -wr * wb / cool, 0])
@@ -70,18 +55,42 @@ public struct Pipeline: Equatable, Sendable {
             r: [1, 0, 0, 0],
             g: [range.mid, range.high - range.mid, range.low - range.mid, 0],
             b: [0, 0, 0, 0])
-        guard block < 1 else {
-            tint = [split, rebuild]
+
+        // The most green a filtered color can have. Extremes are at the corners of the color cube.
+        let corners: [RGB] = (0..<8).map { (i: Int) -> RGB in
+            RGB(i & 1 > 0 ? 1 : 0, i & 2 > 0 ? 1 : 0, i & 4 > 0 ? 1 : 0)
+        }
+        let filtered = corners.map { rebuild.apply(split.apply($0)).g }
+        let k = strength
+
+        if k == 1 {
+            display = RGB(1, filtered.max()!, 0)
+            tint = [split, rebuild.scaled(1, Self.inverse(display.g), 1)]
             return
         }
 
-        // Halfway through a fade: blend both stages with "no change", then correct each channel so
-        // that white follows a straight path from one color to the other.
-        let first = split.faded(block), second = rebuild.faded(block)
-        let now = second.apply(first.apply(gains)), goal = Spectrum.white(a.position, block: a.block)
-        func fix(_ now: Float, _ goal: Float) -> Float { now > 0.001 ? goal / now : 1 }
-        tint = [first, second.scaled(fix(now.r, goal.r), fix(now.g, goal.g), fix(now.b, goal.b))]
+        // The display would warm both halves of the mix alike, but only the unfiltered half needs
+        // its green warmed. So that happens here, and `split` undoes it for the filtered half. Not
+        // quite down to nothing, or there would be no green left to undo it from.
+        let most = max(warm.g, filtered.max()!)
+        let share = most > 0.001 ? max(0.1, warm.g / most) : 1
+        if share < 1 {
+            base.append(ColorMatrix(r: [1, 0, 0, 0], g: [0, share, 0, 0], b: [0, 0, 1, 0]))
+            for row in [1, 6, 11] { split.m[row] /= share }
+        }
+        tint = [split, rebuild.scaled(1, Self.inverse(most), 1)]
+
+        let unfiltered = (1 - k) * share * most
+        let green: Float = zip(corners, filtered).map { (c: RGB, f: Float) -> Float in unfiltered * c.g + k * f }.max()!
+        display = RGB(1, green, (1 - k) * warm.b)
+        // Near pure red `share` lets a little too much green through. Taking it back according to red
+        // is exact for grays and close for other colors.
+        let extra = (1 - k) * (share * most - warm.g)
+        finish = [ColorMatrix(r: [1, 0, 0, 0], g: [-extra * Self.inverse(green), most * Self.inverse(green), 0, 0],
+                              b: [0, 0, display.b > 0.001 ? 1 / (1 - k) : 0, 0])]
     }
+
+    private static func inverse(_ v: Float) -> Float { v > 0.001 ? 1 / v : 1 }
 
     /// Green / red ratios that colors span with blue blocked, and where white and gray sit.
     public static func hueRange(_ a: Appearance) -> (low: Float, mid: Float, high: Float) {
@@ -90,7 +99,11 @@ public struct Pipeline: Equatable, Sendable {
     }
 
     /// CPU version of what the window server does.
-    public func filter(_ c: RGB) -> RGB { (base + tint).reduce(c) { $1.apply($0) } }
+    public func filter(_ c: RGB) -> RGB {
+        let under = base.reduce(c) { $1.apply($0) }, over = tint.reduce(under) { $1.apply($0) }
+        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * strength }
+        return finish.reduce(RGB(mix(under.r, over.r), mix(under.g, over.g), mix(under.b, over.b))) { $1.apply($0) }
+    }
 
     /// The color that ends up on screen.
     public func apply(_ c: RGB) -> RGB {

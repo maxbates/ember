@@ -7,7 +7,7 @@ public struct Appearance: Equatable, Sendable {
     /// 0 leaves light screens alone, 1 flips them to dark.
     public var flip: Double
     public var hues: Double
-    /// 1 when blue is blocked, 0 when colors are only warmed.
+    /// How much blue is filtered out: 1 is all of it, 0 only warms colors.
     public var block: Double
 
     public init(position: Double, flip: Double = 0, hues: Double = 0.6,
