@@ -1,5 +1,7 @@
 # Ember
 
+![Ember going from daylight to yellow, red and ember with keyboard shortcuts](docs/demo.gif)
+
 A Mac menu bar app that takes blue light off the screen, from a gentle evening warmth to pure red
 on black.
 
