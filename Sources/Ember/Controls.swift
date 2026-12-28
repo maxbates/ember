@@ -3,23 +3,23 @@ import SwiftUI
 
 /// A letter from the keyboard. Lights up while Control-Option-Command is held.
 struct KeyCap: View {
-    let shortcut: Shortcut
+    private let symbol: String
+    /// On a highlighted button, where the colors are the other way around.
+    private let lit: Bool
     @Environment(\.theme) private var theme
     @Environment(\.shortcutKeysHeld) private var held
 
-    private let lit: Bool
-
-    init(_ shortcut: Shortcut, active: Bool = false) {
-        self.shortcut = shortcut
-        lit = active
-    }
+    init(_ shortcut: Shortcut, active: Bool = false) { (symbol, lit) = (shortcut.key, active) }
+    init(symbol: String) { (self.symbol, lit) = (symbol, false) }
 
     var body: some View {
-        Text(shortcut.key)
-            .font(.system(size: 10, weight: .semibold, design: .rounded))
-            .foregroundStyle(held || lit ? theme.background : theme.secondary)
-            .frame(width: 17, height: 17)
-            .background(held || lit ? theme.primary : theme.raised, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        Text(symbol)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(held != lit ? theme.background : lit ? theme.primary : theme.secondary)
+            .frame(width: 18, height: 18)
+            .background(!held ? .clear : lit ? theme.background : theme.primary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(held ? .clear : lit ? theme.background : theme.secondary, lineWidth: 0.75))
             .accessibilityHidden(true)
     }
 }
@@ -38,7 +38,8 @@ struct TrackSlider<Track: View>: View {
     let valueText: String
     /// 0 to 1, left to right.
     let value: Double
-    var height: CGFloat = 22
+    var height: CGFloat = 24
+    var step = 0.02
     let set: (Double) -> Void
     @ViewBuilder let track: Track
 
@@ -55,9 +56,9 @@ struct TrackSlider<Track: View>: View {
             ZStack(alignment: .leading) {
                 track.clipShape(Capsule())
                 Circle()
-                    .fill(theme.background)
-                    .overlay(Circle().strokeBorder(theme.primary, lineWidth: height > 24 ? 3 : 2.5))
-                    .padding(2)
+                    .fill(theme.primary)
+                    .overlay(Circle().strokeBorder(theme.background, lineWidth: 2))
+                    .padding(1)
                     .frame(width: height, height: height)
                     .scaleEffect(grabOffset == nil ? 1 : 1.06)
                     .offset(x: value * span)
@@ -84,8 +85,8 @@ struct TrackSlider<Track: View>: View {
         .focused($focused)
         .focusEffectDisabled()
         .onMoveCommand { direction in
-            if direction == .left { set(max(0, value - 0.04)) }
-            if direction == .right { set(min(1, value + 0.04)) }
+            if direction == .left { set(max(0, value - step)) }
+            if direction == .right { set(min(1, value + step)) }
         }
         .accessibilityElement()
         .accessibilityLabel(name)
@@ -98,18 +99,31 @@ struct Switch: View {
     let title: String
     let isOn: Bool
     var shortcut: Shortcut?
+    var isHeading = false
     let action: () -> Void
-    @Environment(\.theme) private var theme
-    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in action() })) {
             HStack(spacing: 8) {
-                Text(title).foregroundStyle(theme.primary)
+                Text(title).font(isHeading ? .system(size: 15, weight: .semibold) : nil)
                 if let shortcut { KeyCap(shortcut) }
-                Spacer()
+                Spacer(minLength: 0)
+            }
+        }
+        .toggleStyle(Slide())
+    }
+}
+
+struct Slide: ToggleStyle {
+    @Environment(\.theme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isOn = configuration.isOn
+        return Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 8) {
+                configuration.label
                 Capsule()
-                    .fill(isOn ? theme.primary : theme.line)
+                    .fill(isOn ? theme.primary : theme.control)
                     .frame(width: 34, height: 20)
                     .overlay(alignment: isOn ? .trailing : .leading) {
                         Circle().fill(isOn ? theme.background : theme.secondary).padding(3)
@@ -119,8 +133,7 @@ struct Switch: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(QuietButton())
-        .opacity(isEnabled ? 1 : 0.35)
-        .accessibilityRepresentation { Toggle(title, isOn: Binding(get: { isOn }, set: { _ in action() })) }
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
     }
 }
 

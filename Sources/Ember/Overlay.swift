@@ -14,7 +14,10 @@ private final class OverlayWindow: NSWindow {
     private let tint = BackdropFilter.makeLayer()
     private let finish = BackdropFilter.makeLayer()
 
+    private let space: CGColorSpace
+
     init(screen: NSScreen) {
+        space = screen.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isOpaque = false
@@ -47,11 +50,12 @@ private final class OverlayWindow: NSWindow {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    func apply(_ p: Pipeline) {
+    func apply(_ p: Pipeline, table pixels: Data?) {
+        let table = pixels.flatMap { BackdropFilter.filter(pixels: $0, space: space) }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        base?.isHidden = p.base.isEmpty
-        base?.filters = BackdropFilter.filters(p.base)
+        base?.isHidden = p.base.isEmpty && table == nil
+        base?.filters = table.map { [$0] } ?? BackdropFilter.filters(p.base)
         tint?.isHidden = p.tint.isEmpty
         tint?.filters = BackdropFilter.filters(p.tint)
         tint?.opacity = p.strength
@@ -65,12 +69,17 @@ private final class OverlayWindow: NSWindow {
 final class OverlayController {
     private var windows: [OverlayWindow] = []
 
+    private var shown: Pipeline?
+
     func show(_ pipeline: Pipeline) {
+        guard windows.isEmpty || pipeline != shown else { return }
+        shown = pipeline
+        let table = pipeline.table().map(BackdropFilter.pixels(table:))
         if windows.isEmpty {
             windows = NSScreen.screens.map(OverlayWindow.init)
-            windows.forEach { $0.apply(pipeline); $0.orderFrontRegardless(); FrontSpace.add($0) }
+            windows.forEach { $0.apply(pipeline, table: table); $0.orderFrontRegardless(); FrontSpace.add($0) }
         } else {
-            windows.forEach { $0.apply(pipeline) }
+            windows.forEach { $0.apply(pipeline, table: table) }
         }
     }
 

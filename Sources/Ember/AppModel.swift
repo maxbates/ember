@@ -6,46 +6,45 @@ import ServiceManagement
 final class AppModel: ObservableObject {
     @Published private(set) var settings: Settings
     /// What is on screen this instant, including halfway through a transition.
-    @Published private(set) var shown = Appearance(position: 0)
-    @Published private(set) var period = Period.day
-    /// The period the panel is editing. Previewed on screen while the panel is open.
-    @Published private(set) var selected = Period.day
-    @Published private(set) var now = Date()
+    @Published private(set) var shown = Appearance()
+    @Published private(set) var now: Moment
+    /// A part of the day picked in the panel, shown on screen even though it isn't its time.
+    @Published private(set) var preview: Period?
     @Published private(set) var launchesAtLogin = false
     @Published private(set) var fluxIsRunning = false
+    @Published private(set) var locationState = LocationFinder.State.off
     @Published var shortcutKeysHeld = false
-    /// A point being dragged, shown on screen until it's let go.
-    @Published private(set) var dragged: Point?
 
-    private enum Glide { case drag, quick, slow }
+    private enum Glide { case follow, quick }
 
     private let overlay = OverlayController()
     private let gamma = DisplayGamma()
+    private let location = LocationFinder()
+    private var place = Place.estimated(for: .current)
     private var isLocked = false
     private var systemIsDark = false
     private var appearanceObserver: NSKeyValueObservation?
     private var clock: Timer?
     private var animation: Timer?
-    private var glide = Glide.quick
     private var lastFrame = 0.0
-    private var panelIsOpen = false
     private static let key = "settings"
-    /// When the period last applied began. Remembering it lets a shortcut's change last until
-    /// the next period, even if Ember is reopened in between.
-    private static let appliedKey = "scheduleAppliedSince"
+    /// The part of the day last applied. Remembering it lets a shortcut's change last until the
+    /// next part, even if Ember is reopened in between.
+    private static let appliedKey = "scheduleApplied"
 
     /// Up to version 2.8 the app had another identifier, and so another place for its settings.
     private static func adoptOldSettings() {
         let new = UserDefaults.standard
         guard Bundle.main.bundleIdentifier != nil, new.object(forKey: key) == nil,
               let old = UserDefaults(suiteName: "local.ember.app") else { return }
-        for k in [key, appliedKey] { if let v = old.object(forKey: k) { new.set(v, forKey: k) } }
+        if let v = old.object(forKey: key) { new.set(v, forKey: key) }
     }
 
     init() {
         Self.adoptOldSettings()
-        settings = UserDefaults.standard.data(forKey: Self.key)
-            .flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+        let saved = UserDefaults.standard.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Settings.self, from: $0) } ?? Settings()
+        settings = saved
+        now = Moment(saved.schedule, at: Date(), place: place)
     }
 
     func start() {
@@ -71,14 +70,22 @@ final class AppModel: ObservableObject {
         for shortcut in Shortcut.allCases {
             HotKeys.register(key: shortcut.keyCode) { [weak self] in self?.perform(shortcut) }
         }
-        tick(glide: .quick)
-        clock = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick(glide: .slow) }
+        location.changed = { [weak self] state, place in
+            self?.locationState = state
+            self?.place = place ?? .estimated(for: .current)
+            self?.tick()
         }
-        clock?.tolerance = 5
+        location.start()
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.location.start() }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        tick()
     }
 
-    /// The lock screen is drawn above the overlay, so gamma tables do all the warming there.
+    /// The lock screen is drawn above the overlay, where only the display's own tables reach.
     func setLocked(_ locked: Bool) {
         isLocked = locked
         render()
@@ -87,107 +94,87 @@ final class AppModel: ObservableObject {
     // MARK: State for the panel
 
     var target: Appearance {
-        settings.appearance(of: look, systemIsDark: systemIsDark)
+        settings.appearance(of: settings.look(at: now, preview: preview), systemIsDark: systemIsDark)
     }
-    var look: Look {
-        dragged.map(settings.look(at:)) ?? settings.look(during: period, preview: panelIsOpen ? selected : nil)
-    }
-    var isPreviewing: Bool { settings.schedule.enabled && selected != period }
-    /// The screen differs from the schedule because of a shortcut or the main button.
-    var isOverridden: Bool { settings.schedule.enabled && !isPreviewing && (settings.override != nil || !settings.isOn) }
+    /// The look the sliders change.
+    var subject: Subject { settings.subject(at: now, preview: preview) }
+    var edited: Look { settings.edited(at: now, preview: preview) }
     var isFlipped: Bool { settings.invertsLightScreens(systemIsDark: systemIsDark) }
 
     func panelOpened() {
-        tick(glide: .quick)
-        selected = period
-        panelIsOpen = true
+        tick()
         launchesAtLogin = SMAppService.mainApp.status == .enabled
         fluxIsRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: "org.herf.Flux").isEmpty
     }
 
     func panelClosed() {
-        panelIsOpen = false
-        dragged = nil
         shortcutKeysHeld = false
-        selected = period
-        retarget(.quick)
+        backToNow()
     }
 
-    // MARK: Actions
+    // MARK: Shortcuts
 
     func perform(_ shortcut: Shortcut) {
-        if selected != period { selected = period }
+        preview = nil
         change { s in
             switch shortcut {
-            case .ember: s.toggle(Point.ember, during: period)
-            case .red: s.toggle(Point.red, during: period)
-            case .yellow: s.toggle(Point.yellow, during: period)
-            case .block: s.toggleBlock(during: period)
-            case .redder: s.adjust(during: period) { $0.position += 0.04 }
-            case .cooler: s.adjust(during: period) { $0.position -= 0.04 }
+            case .power: s.toggleOn(at: now)
+            case .shift: s.toggleShift(at: now)
+            case .day: s.use(.day)
+            case .yellow: s.use(.yellow)
+            case .red: s.use(.red)
+            case .less: s.warm(by: -0.05, at: now)
+            case .more: s.warm(by: 0.05, at: now)
             case .flip: s.toggleInvert(systemIsDark: systemIsDark)
             }
         }
-    }
-
-    func setPosition(_ p: Double) { edit(true) { $0.position = p } }
-    func toggleBlock() { edit(false) { $0.blocksBlue.toggle() } }
-    func use(_ point: Point) { edit(false) { $0 = settings.look(at: point) } }
-
-    /// Moves a point, showing its color on screen without changing the period being edited.
-    func drag(_ point: Point, to position: Double) {
-        dragged = point
-        change(.drag) { $0.points.move(point, to: position) }
-        retarget(.drag)
-    }
-
-    func dropPoint() {
-        dragged = nil
         retarget(.quick)
     }
 
+    // MARK: Panel
 
-    private func edit(_ dragging: Bool, _ body: (inout Look) -> Void) {
-        var l = look
-        body(&l)
-        change(dragging ? .drag : .quick) { $0.edit(l, for: selected, during: period) }
+    /// Shows a part of the day and lets the sliders change it.
+    func pick(_ p: Period) {
+        hold(p)
+        release()
     }
 
-    func setHues(_ h: Double) { change(.drag) { $0.hues = h } }
-    func setFilterStrength(_ s: Double) {
-        change(.drag) { $0.filterStrength = s }
-        shown.block = target.block
-        retarget(.drag)
-    }
-    func toggleFlip() { change { $0.toggleInvert(systemIsDark: systemIsDark) } }
-
-    func toggleOn() {
-        if isPreviewing { selected = period }
-        change { $0.toggleOn(during: period) }
-    }
-
-    func select(_ p: Period) {
-        if !settings.schedule.enabled { toggleSchedule() }
-        // Choosing the current period while overridden goes back to the schedule.
-        if p == period, isOverridden { change { $0.resume() } }
-        selected = p
+    /// Keeps a part picked while its times change, even if that makes another part the current one.
+    func hold(_ p: Period) {
+        change { $0.resume() }
+        preview = p
         retarget(.quick)
     }
+
+    /// There's nothing to preview about the part that's already on screen.
+    func release() {
+        if settings.isOn, settings.schedule.enabled, preview == now.period, !now.isFading { preview = nil }
+    }
+
+    func backToNow() {
+        preview = nil
+        retarget(.quick)
+    }
+
+    func resume() { change { $0.resume() } }
+
+    func edit(_ body: (inout Look) -> Void) {
+        // Halfway through a fade the sliders would seem to do little, so show the look on its own.
+        if preview == nil, now.isFading, settings.schedule.enabled, case .part(let p) = subject, settings.held == nil { preview = p }
+        change(.follow) { $0.edit(at: now, preview: preview, body) }
+    }
+
+    func move(_ p: Period, to time: Int) { change { $0.schedule.move(p, to: time, now.sun) } }
+    func setFade(_ p: Period, _ minutes: Int) { change { $0.schedule.setFade(p, minutes, now.sun) } }
+    func follow(_ p: Period, sun: Bool) { change { $0.schedule.follow(p, sun: sun, now.sun) } }
 
     func toggleSchedule() {
-        change {
-            $0.schedule.enabled.toggle()
-            $0.resume()
-        }
-        selected = period
-        retarget(.quick)
+        preview = nil
+        change { $0.toggleSchedule(at: now) }
+        tick()
     }
 
-    func move(_ p: Period, to minute: Int) {
-        guard settings.schedule[p].minute != minute else { return }
-        change { $0.schedule.move(p, to: minute) }
-        tick(glide: .quick)
-    }
+    func toggleExactLocation() { location.toggle() }
 
     func setLaunchAtLogin(_ on: Bool) {
         do {
@@ -200,42 +187,44 @@ final class AppModel: ObservableObject {
         var s = settings
         body(&s)
         guard s != settings else { return }
+        let rescheduled = s.schedule != settings.schedule
         settings = s
         UserDefaults.standard.set(try? JSONEncoder().encode(s), forKey: Self.key)
-        retarget(glide)
+        if rescheduled { tick(glide) } else { retarget(glide) }
     }
 
     // MARK: Schedule
 
-    private func tick(glide: Glide) {
-        now = Date()
-        let (current, since) = settings.schedule.current(at: now)
-        if current != period {
-            if selected == period { selected = current }
-            period = current
-        }
-        guard settings.schedule.enabled else { return }
-        if UserDefaults.standard.object(forKey: Self.appliedKey) as? Date != since {
-            UserDefaults.standard.set(since, forKey: Self.appliedKey)
-            change(glide) { $0.resume() }
+    private func tick(_ glide: Glide = .quick) {
+        now = Moment(settings.schedule, at: Date(), place: place)
+        if settings.schedule.enabled, UserDefaults.standard.string(forKey: Self.appliedKey) != now.id {
+            UserDefaults.standard.set(now.id, forKey: Self.appliedKey)
+            // Being off lasts until turned back on, like any other switch.
+            change { if $0.isOn { $0.resume() } }
         }
         retarget(glide)
+
+        // During a fade, steps this small can't be seen.
+        let wait = now.isFading ? 1 : min(15, max(0.05, now.untilNext(settings.schedule) * 60))
+        clock?.invalidate()
+        let timer = Timer(timeInterval: wait, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        timer.tolerance = wait / 10
+        RunLoop.main.add(timer, forMode: .common)
+        clock = timer
     }
 
     // MARK: Animation
 
     private func retarget(_ glide: Glide) {
         let target = self.target
-        if glide == .drag {
-            // Follow the pointer exactly. A flip caused by crossing into ember still fades.
-            shown.position = target.position
-            shown.hues = target.hues
+        if glide == .follow {
+            // Follow the pointer exactly. A flip still fades.
+            shown = Appearance(position: target.position, shift: target.shift, white: target.white, flip: shown.flip)
+        } else if animation == nil, shown.isNear(target) {
+            shown = target
         }
-        guard shown != target else { return render() }
-        // The clock ticking over mustn't slow down a transition already under way.
-        if animation == nil || glide != .slow { self.glide = glide }
         render()
-        guard animation == nil else { return }
+        guard shown != target, animation == nil else { return }
         lastFrame = ProcessInfo.processInfo.systemUptime
         let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.frame() }
@@ -247,11 +236,7 @@ final class AppModel: ObservableObject {
     private func frame() {
         let t = ProcessInfo.processInfo.systemUptime
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let time = switch glide {
-        case .slow: 20.0
-        case .quick, .drag: reduceMotion ? 0 : 0.45
-        }
-        shown = shown.eased(toward: target, elapsed: t - lastFrame, time: time)
+        shown = shown.eased(toward: target, elapsed: t - lastFrame, time: reduceMotion ? 0 : 0.45)
         lastFrame = t
         render()
         if shown == target {
@@ -266,13 +251,9 @@ final class AppModel: ObservableObject {
             gamma.set(nil)
             return
         }
-        if isLocked {
-            overlay.hide()
-            gamma.set(Spectrum.white(shown.position, block: shown.block))
-        } else {
-            let pipeline = Pipeline(shown)
-            if pipeline.base.isEmpty && pipeline.tint.isEmpty { overlay.hide() } else { overlay.show(pipeline) }
-            gamma.set(pipeline.display)
-        }
+        let pipeline = Pipeline(shown, tables: BackdropFilter.hasTables)
+        if isLocked || pipeline.isEmpty { overlay.hide() } else { overlay.show(pipeline) }
+        // White gets its color from the display alone, so the lock screen needs nothing else.
+        gamma.set(pipeline.display)
     }
 }

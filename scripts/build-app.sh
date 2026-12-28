@@ -26,10 +26,11 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>Ember</string>
     <key>CFBundleIconFile</key><string>Ember</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>3.0</string>
-    <key>CFBundleVersion</key><string>13</string>
+    <key>CFBundleShortVersionString</key><string>4.0</string>
+    <key>CFBundleVersion</key><string>16</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSLocationUsageDescription</key><string>Ember uses your location to work out when the sun rises and sets. It stays on this Mac.</string>
     <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>
@@ -38,6 +39,13 @@ identity="${SIGN_IDENTITY:--}"
 stamp=--timestamp
 [ "$identity" = - ] && stamp=--timestamp=none
 # Apple requires the hardened runtime. Local builds use it too, so they behave the same.
-codesign --force --options runtime "$stamp" --sign "$identity" "$app"
+entitlements="$(mktemp)"
+trap 'rm -f "$entitlements"' EXIT
+cat > "$entitlements" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.personal-information.location</key><true/></dict></plist>
+PLIST
+codesign --force --options runtime "$stamp" --entitlements "$entitlements" --sign "$identity" "$app"
 codesign --verify --strict "$app"
 echo "Built $app"

@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.action = #selector(togglePanel)
         statusItem.button?.sendAction(on: .leftMouseDown)
         model.start()
-        iconUpdates = model.$shown.map { (max($0.position, $0.block * 0.3) * 20).rounded() / 20 }.removeDuplicates()
+        iconUpdates = model.$shown.map { (max($0.position, $0.shift * 0.3) * 20).rounded() / 20 }.removeDuplicates()
             .sink { [weak self] in self?.statusItem.button?.image = MenuBarIcon.image(position: $0) }
     }
 

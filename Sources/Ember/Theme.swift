@@ -1,69 +1,101 @@
 import EmberCore
 import SwiftUI
 
-/// The panel's colors. The panel sits above the filter, so it shifts its own colors along with
-/// the screen, minus the part the display does. It has no blue when the screen has none. It is always dark: it gets used at night.
+/// The panel's colors. The panel sits above the filter, so it puts its own colors through the same
+/// change, minus the part the display does. That way it shows no blue when the screen has none. It is
+/// always dark: it gets used at night.
 struct Theme {
     /// Color space of the display the panel is on.
     static var displaySpace = NSColorSpace.displayP3
 
-    private let look: Appearance
-    private let pipeline: Pipeline
+    /// What the filter does to a color.
+    private let filter: (RGB) -> RGB
+    private let display: RGB
+    /// 0 up to candlelight, 1 at pure red.
+    private let redness: Float
 
     init(_ shown: Appearance) {
-        look = Appearance(position: shown.position, hues: shown.hues, block: shown.block)
-        pipeline = Pipeline(look)
-        ember = min(1, max(0, (shown.position - Spectrum.candlelight) / (1 - Spectrum.candlelight)))
+        var look = shown
+        look.flip = 0
+        let pipeline = Pipeline(look, tables: BackdropFilter.hasTables)
+        (filter, display) = (pipeline.filter(), pipeline.display)
+        redness = Float(max(0, (shown.position - Spectrum.candlelight) / (1 - Spectrum.candlelight)))
     }
 
-    /// 0 up to candlelight, 1 at pure red.
-    private let ember: Double
-
-    /// Neutral ink at a lightness from 0 to 1.
-    func ink(_ lightness: Double) -> Color {
-        // Red looks darker than white at the same value, so faint text needs a lift.
-        let v = lightness < 0.3 ? lightness : lightness + (1 - lightness) * 0.45 * ember
-        return color(pipeline.apply(RGB(Float(v), Float(v), Float(v))))
-    }
-    var primary: Color { ink(0.96) }
-    var secondary: Color { ink(0.66) }
-    var background: Color { ink(0.075) }
-    var raised: Color { ink(0.14) }
-    var line: Color { ink(0.2) }
-
-    /// A color drawn the way the rest of the screen would show it, such as a point on the
-    /// spectrum. Blocking blue makes reds dark; here they are lifted halfway back so the
-    /// ring and color bar stay easy to read.
-    func filtered(_ c: RGB, _ strength: Double = 1) -> Color {
-        let out = pipeline.apply(c)
-        let lift = out.r > 0 ? 1 + ((0.5 + 0.5 * out.r) / out.r - 1) * Float(look.block) : 1
-        return color(RGB(out.r * lift, out.g * lift, out.b * lift), strength)
+    /// A color as it is, as far as the screen can show it now. Close to pure red there's little left to
+    /// tell colors apart by, so there they get filtered, which turns the difference into lightness.
+    private func plain(_ c: RGB) -> RGB {
+        let o = redness > 0 ? filter(c) : c
+        func mix(_ v: Float, _ d: Float, _ o: Float) -> Float {
+            let direct = d > 0.001 ? min(1, v / d) : 0
+            return direct + (o - direct) * redness
+        }
+        return RGB(mix(c.r, display.r, o.r), mix(c.g, display.g, o.g), mix(c.b, display.b, o.b))
     }
 
-    func spectrum(_ position: Double, block: Double = 0, _ strength: Double = 1) -> Color {
-        filtered(Spectrum.white(position, block: block), strength)
-    }
-
-    /// What white looks like on screen right now.
-    func light(_ strength: Double = 1) -> Color { asShown(Spectrum.white(look.position, block: look.block), strength) }
-
-    /// A color that already is what the filter produces. Dimmed if that's as bright as it gets.
-    func asShown(_ c: RGB, _ strength: Double = 1) -> Color {
-        let d = pipeline.display
-        return color(c, strength * Double(min(1, d.g / max(c.g, 0.001), d.r / max(c.r, 0.001))))
-    }
-
-    private func color(_ c: RGB, _ k: Double = 1) -> Color {
-        let d = pipeline.display
-        func undo(_ v: Float, _ gain: Float) -> CGFloat { gain > 0.001 ? min(1, CGFloat(max(0, v)) * CGFloat(k) / CGFloat(gain)) : 0 }
+    func color(_ r: Double, _ g: Double, _ b: Double) -> Color {
+        let c = filter(RGB(Float(r), Float(g), Float(b)))
         // In the display's own color space nothing gets converted, so zero blue stays zero.
-        let parts = [undo(c.r, d.r), undo(c.g, d.g), undo(c.b, d.b), 1]
+        let parts = [CGFloat(c.r), CGFloat(c.g), CGFloat(c.b), 1]
         return Color(nsColor: NSColor(colorSpace: Self.displaySpace, components: parts, count: 4))
+    }
+    private func gray(_ v: Double) -> Color { color(v, v, v) }
+
+    var primary: Color { gray(0.94) }
+    var secondary: Color { gray(0.68) }
+    var background: Color { color(0.078, 0.071, 0.067) }
+    /// The card with the sliders.
+    var card: Color { color(0.129, 0.118, 0.11) }
+    var tile: Color { color(0.135, 0.127, 0.121) }
+    var control: Color { color(0.23, 0.21, 0.2) }
+    var line: Color { color(0.19, 0.18, 0.175) }
+
+    /// A picture of `width` by `height` colors, such as what the screen will look like at some time.
+    func picture(_ width: Int, _ height: Int, _ colors: [RGB]) -> CGImage? {
+        var bytes = [UInt8]()
+        bytes.reserveCapacity(colors.count * 4)
+        for c in colors {
+            let o = plain(c)
+            for v in [o.r, o.g, o.b] { bytes.append(UInt8(v * 255 + 0.5)) }
+            bytes.append(255)
+        }
+        guard let space = Self.displaySpace.cgColorSpace, let data = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space,
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: data,
+                       decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+}
+
+/// A painted strip or map.
+struct Picture: View {
+    let width: Int, height: Int, colors: [RGB]
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let image = theme.picture(width, height, colors) {
+            Image(decorative: image, scale: 1).resizable()
+        }
+    }
+
+    /// One row, from a function of 0 to 1.
+    static func strip(_ color: (Double) -> RGB) -> Picture {
+        Picture(width: 120, height: 1, colors: (0..<120).map { color(Double($0) / 119) })
+    }
+}
+
+extension RGB {
+    /// A strong color by hue in degrees, not quite pure, like most colors on screen.
+    static func hue(_ h: Double, saturation: Double = 0.9) -> RGB {
+        func level(_ n: Double) -> Float {
+            let k = (n + h / 60).truncatingRemainder(dividingBy: 6)
+            return Float(1 - saturation * max(0, min(k, 4 - k, 1)))
+        }
+        return RGB(level(5), level(3), level(1))
     }
 }
 
 private struct ThemeKey: EnvironmentKey {
-    static let defaultValue = Theme(Appearance(position: 0))
+    static let defaultValue = Theme(Appearance())
 }
 extension EnvironmentValues {
     var theme: Theme {

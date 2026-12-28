@@ -1,42 +1,65 @@
+import Foundation
+
 /// Turns an appearance into the filters the window server runs on every pixel, and the gains the
 /// display applies after them.
 ///
 /// The display also colors what the filters can't reach: the mouse pointer and the lock screen. So
-/// it does as much of the warming as it can without holding back any color, and the filters make up
-/// the difference.
+/// it takes white all the way to the color it should have, and the filters do the rest. No color
+/// is ever brighter than white in any channel, which is what makes that possible.
 ///
-/// `base` flips light to dark. With the blue light filter on, `tint` moves all colors into the
-/// red-yellow range and is laid over the unfiltered screen, more or less opaque depending on the
-/// filter's strength. `finish` then makes use of the display's full range.
+/// The filter is a color table: the result for a grid of colors, which the window server fills in
+/// between. Versions of macOS without color tables get an approximation made of matrices, which
+/// scales the channels and maps all colors to between red and gold. `base` flips light to dark,
+/// `tint` does the mapping and is laid over the screen as strongly as asked, and `finish` then makes
+/// use of the display's full range.
 public struct Pipeline: Equatable, Sendable {
     public var base: [ColorMatrix] = []
     public var tint: [ColorMatrix] = []
     /// Opacity of `tint`.
     public var strength: Float = 0
     public var finish: [ColorMatrix] = []
-    /// Multipliers for red, green and blue in the display's gamma tables.
+    /// Multipliers for red, green and blue in the display's gamma tables. The color of white.
     public var display = RGB(1, 1, 1)
+
+    /// Set when a color table does the work instead of the matrices.
+    private var look: Appearance?
+    public var usesTable: Bool { look != nil }
+    /// True if only the display is needed.
+    public var isEmpty: Bool { base.isEmpty && tint.isEmpty && !usesTable }
 
     /// How much each input channel adds to perceived lightness. Blue counts for more than its
     /// true luminance (about 0.07), which is what keeps blue text readable.
     static let wr: Float = 0.35, wg: Float = 0.40, wb: Float = 0.25
 
-    public init(_ a: Appearance) {
-        let (wr, wg, wb) = (Self.wr, Self.wg, Self.wb)
-
-        if a.flip > 0 {
-            // At 1 this is c + 1 - 2Y: it flips lightness but keeps hue, so red stays red.
-            let f = Float(a.flip)
-            base.append(ColorMatrix(
-                r: [1 - 2 * f * wr, -2 * f * wg, -2 * f * wb, f],
-                g: [-2 * f * wr, 1 - 2 * f * wg, -2 * f * wb, f],
-                b: [-2 * f * wr, -2 * f * wg, 1 - 2 * f * wb, f]))
+    public init(_ a: Appearance, tables: Bool = true) {
+        guard !a.changesNothing else { return }
+        if tables {
+            look = a
+            display = Mixer(a).display
+        } else {
+            useMatrices(a)
+            let w = Float(a.white)
+            display = RGB(display.r * w, display.g * w, display.b * w)
         }
+    }
 
+    /// Flips lightness but keeps hue, so red stays red: at 1 this is c + 1 - 2Y.
+    private static func flip(_ amount: Double) -> ColorMatrix? {
+        guard amount > 0 else { return nil }
+        let f = Float(amount)
+        return ColorMatrix(r: [1 - 2 * f * wr, -2 * f * wg, -2 * f * wb, f],
+                           g: [-2 * f * wr, 1 - 2 * f * wg, -2 * f * wb, f],
+                           b: [-2 * f * wr, -2 * f * wg, 1 - 2 * f * wb, f])
+    }
+
+    // MARK: Matrices
+
+    private mutating func useMatrices(_ a: Appearance) {
+        let (wr, wg, wb) = (Self.wr, Self.wg, Self.wb)
+        base = Self.flip(a.flip).map { [$0] } ?? []
         let warm = Spectrum.white(a.position)
         display = warm
-        strength = Float(a.block)
-        // Plain warming needs no filter at all.
+        strength = Float(a.shift)
         guard strength > 0 else { return }
 
         // Stage 1 splits a color into lightness, "coolness" and "warmth". Grays have neither;
@@ -92,22 +115,101 @@ public struct Pipeline: Equatable, Sendable {
 
     private static func inverse(_ v: Float) -> Float { v > 0.001 ? 1 / v : 1 }
 
-    /// Green / red ratios that colors span with blue blocked, and where white and gray sit.
-    public static func hueRange(_ a: Appearance) -> (low: Float, mid: Float, high: Float) {
-        let mid = Float(Spectrum.blockedHue(a.position)), h = Float(a.hues)
-        return (mid * (1 - h), mid, mid + (Float(Spectrum.gold) - mid) * h)
+    /// Green / red ratios that colors span, and where white and gray sit.
+    static func hueRange(_ a: Appearance) -> (low: Float, mid: Float, high: Float) {
+        let mid = Float(Spectrum.blockedHue(a.position)), spread: Float = 0.6
+        return (mid * (1 - spread), mid, mid + (Float(Spectrum.gold) - mid) * spread)
     }
 
-    /// CPU version of what the window server does.
-    public func filter(_ c: RGB) -> RGB {
-        let under = base.reduce(c) { $1.apply($0) }, over = tint.reduce(under) { $1.apply($0) }
-        func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * strength }
-        return finish.reduce(RGB(mix(under.r, over.r), mix(under.g, over.g), mix(under.b, over.b))) { $1.apply($0) }
+    /// CPU version of what the window server does, for one color after another.
+    public func filter() -> (RGB) -> RGB {
+        if let look {
+            let mixer = Mixer(look)
+            return { c in mixer.shift.pure.withUnsafeBufferPointer { mixer.color(c, pure: $0.baseAddress!) } }
+        }
+        return { c in
+            let under = base.reduce(c) { $1.apply($0) }, over = tint.reduce(under) { $1.apply($0) }
+            func mix(_ a: Float, _ b: Float) -> Float { a + (b - a) * strength }
+            return finish.reduce(RGB(mix(under.r, over.r), mix(under.g, over.g), mix(under.b, over.b))) { $1.apply($0) }
+        }
     }
+    public func filter(_ c: RGB) -> RGB { filter()(c) }
 
     /// The color that ends up on screen.
     public func apply(_ c: RGB) -> RGB {
         let o = filter(c)
         return RGB(o.r * display.r, o.g * display.g, o.b * display.b)
+    }
+
+    // MARK: Color table
+
+    /// Works out table entries: flip, move blue light, warm, then soften white.
+    private struct Mixer: Sendable {
+        let flip: Step?, shift: Shift, warm: Adaptation
+        /// What white becomes, without and with the white level.
+        let white: SIMD3<Float>, display: RGB
+        /// Makes up for the light white loses with its blue.
+        private let gain: Float, dim: Float
+
+        init(_ a: Appearance) {
+            flip = Pipeline.flip(a.flip).map(Step.init)
+            shift = Shift(a.shift, position: a.position)
+            warm = Adaptation(a.position)
+            let w = warm.apply(shift.white)
+            gain = 1 / w.x
+            white = w * gain
+            dim = 1 - Float(a.white)
+            let d = white * Float(a.white)
+            display = RGB(d.x, d.y, d.z)
+        }
+
+        @inline(__always)
+        func color(_ c: RGB, pure: UnsafePointer<SIMD3<Float>>) -> RGB {
+            let c = flip?.apply(c) ?? c
+            let o = warm.apply(Shift.apply(c, pure: pure, white: shift.white)) * gain
+            // Relative to white, where the display takes it from.
+            func share(_ v: Float, _ w: Float) -> Float { w > 0.001 ? min(1, v / w) : 0 }
+            var s = SIMD3(share(o.x, white.x), share(o.y, white.y), share(o.z, white.z))
+            s *= (1 - dim * s.max()) / (1 - dim)
+            return RGB(min(1, s.x), min(1, s.y), min(1, s.z))
+        }
+    }
+
+    /// A matrix without the array, which would slow down the cores sharing it.
+    private struct Step: Sendable {
+        let r, g, b: SIMD4<Float>
+        init(_ matrix: ColorMatrix) {
+            let m = matrix.m
+            func row(_ i: Int) -> SIMD4<Float> { SIMD4(m[i], m[i + 1], m[i + 2], m[i + 4]) }
+            (r, g, b) = (row(0), row(5), row(10))
+        }
+        func apply(_ c: RGB) -> RGB {
+            let v = SIMD4(c.r, c.g, c.b, 1)
+            func out(_ row: SIMD4<Float>) -> Float { min(1, max(0, (row * v).sum())) }
+            return RGB(out(r), out(g), out(b))
+        }
+    }
+
+    public static let tableSize = 65
+
+    /// Entries as red, green, blue, with red changing fastest and blue slowest. Nil without a table.
+    public func table() -> [RGB]? {
+        guard let look else { return nil }
+        let mixer = Mixer(look), n = Self.tableSize
+        // Animations need a new table every frame, so all cores help. Each writes its own block.
+        struct Shared: @unchecked Sendable { let entries: UnsafeMutablePointer<RGB>, pure: UnsafePointer<SIMD3<Float>> }
+        return [RGB](unsafeUninitializedCapacity: n * n * n) { buffer, count in
+            mixer.shift.pure.withUnsafeBufferPointer { pure in
+                let shared = Shared(entries: buffer.baseAddress!, pure: pure.baseAddress!)
+                DispatchQueue.concurrentPerform(iterations: n) { b in
+                    func level(_ i: Int) -> Float { Float(i) / Float(n - 1) }
+                    for g in 0..<n { for r in 0..<n {
+                        let c = mixer.color(RGB(level(r), level(g), level(b)), pure: shared.pure)
+                        (shared.entries + (b * n + g) * n + r).initialize(to: c)
+                    } }
+                }
+            }
+            count = n * n * n
+        }
     }
 }
