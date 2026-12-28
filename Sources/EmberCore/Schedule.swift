@@ -28,9 +28,10 @@ public struct Part: Codable, Equatable, Sendable {
 /// are minutes after 2 PM unless they're called `minute`, so that they never wrap at midnight.
 public struct Schedule: Codable, Equatable, Sendable {
     public var enabled = true
-    public var evening = Part(minute: 19 * 60, followsSun: true, fade: 60, look: Look(0.25, shift: 0.25))
-    public var night = Part(minute: 22 * 60, fade: 20, look: Look(0.55, shift: 0.8, white: 0.9))
-    public var late = Part(minute: 23 * 60 + 30, fade: 20, look: Look(1, shift: 1, white: 0.75))
+    /// The evening matches Night Shift at its warmest, and the night is the same color with softer white.
+    public var evening = Part(minute: 19 * 60, followsSun: true, fade: 60, look: Look(Spectrum.position(kelvin: 2700)))
+    public var night = Part(minute: 22 * 60, fade: 20, look: Look(Spectrum.position(kelvin: 2700), white: 0.9))
+    public var late = Part(minute: 23 * 60 + 30, fade: 20, look: Look(0.57, shift: 0.3, white: 0.9))
     public var day = Part(minute: 7 * 60, followsSun: true, fade: 30, look: .daylight)
 
     public static let order: [Period] = [.evening, .night, .late, .day]

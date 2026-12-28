@@ -164,7 +164,7 @@ func at(_ h: Int, _ m: Int = 0, _ s: Schedule = plan, day: Int = 21, month: Int 
 check([at(12), at(15), at(18), at(22, 30), at(23, 45), at(3), at(6, 59), at(11)].map(\.period) == [.day, .day, .evening, .night, .late, .late, .late, .day], "right part through the day")
 check(at(22).period == .night && at(21, 59, sec: 59).period == .evening, "changes on the second")
 check(at(21, 59).look == plan.evening.look && at(22, 0).look == plan.evening.look && at(22, 20).look == plan.night.look, "a fade starts at the start time and takes as long as asked")
-let half = at(22, 10); check(half.isFading && abs(half.look.position - 0.4) < 1e-9 && !at(22, 20).isFading, "halfway through a fade the look is halfway")
+let half = at(22, 10); check(half.isFading && abs(half.look.white - 0.95) < 1e-9 && !at(22, 20).isFading, "halfway through a fade the look is halfway")
 var smooth = true; for (p, other) in [(at(23, 59, sec: 59), at(0, day: 22)), (at(13, 59, sec: 59), at(14))] { if p.look != other.look || p.id != other.id { smooth = false } }
 check(smooth, "nothing changes at midnight or 2 PM")
 check(at(20).id == "2026-12-21 evening" && at(3, day: 22).id == "2026-12-21 late" && at(9, day: 22).id == at(15, day: 22).id && at(9, day: 22).id != at(9, day: 21).id, "each stretch has its own name")
@@ -189,6 +189,8 @@ check(holds, "dragging never reorders parts")
 
 let evening = at(20), night = at(23), noon = at(12)
 var s = Settings(); let fresh = s
+let warmest = Spectrum.position(kelvin: 2700)
+check(abs(Spectrum.kelvin(plan.evening.look.position) - 2700) < 0.01 && plan.evening.look == Look(warmest) && plan.night.look == Look(warmest, white: 0.9), "evening and night have Night Shift's warmest color")
 func same(_ s: Settings) -> Bool { s.schedule == fresh.schedule && s.yellow == fresh.yellow && s.red == fresh.red }
 check(s.look(at: evening) == plan.evening.look && s.look(at: noon) == .daylight, "the schedule decides the look")
 check(s.look(at: noon, preview: .late) == plan.late.look && s.subject(at: noon, preview: .late) == .part(.late), "picking another part previews it")
@@ -196,15 +198,16 @@ s.use(.red); check(s.look(at: evening) == s.red && s.subject(at: evening) == .re
 s.warm(by: 0.05, at: evening); check(abs(s.look(at: evening).position - 0.85) < 1e-9 && same(s), "] warms without changing the saved look")
 s.use(.yellow); check(s.look(at: evening) == s.yellow, "Y uses its look, without what ] did"); s.use(.day); check(s.look(at: evening) == .daylight && s.subject(at: evening) == .part(.day), "D is the daytime look")
 s.toggleOn(at: evening); check(!s.isOn && s.look(at: evening) == .daylight, "E turns off"); s.toggleOn(at: evening); check(s.isOn && !s.isChanged && s.look(at: evening) == plan.evening.look, "E again returns to the schedule")
-s.toggleShift(at: evening); check(s.look(at: evening).shift == 0 && s.look(at: evening).position == plan.evening.look.position, "B turns blue light shift off and keeps the warmth")
-s.toggleShift(at: evening); check(s == fresh, "B again puts it back"); s.toggleShift(at: noon); check(s.look(at: noon).shift == 0.8, "B turns it on where the look has none"); s.toggleShift(at: noon); check(s == fresh, "and off again")
+let late = at(23, 55)
+s.toggleShift(at: late); check(plan.late.look.shift > 0 && s.look(at: late).shift == 0 && s.look(at: late).position == plan.late.look.position, "B turns blue light shift off and keeps the warmth")
+s.toggleShift(at: late); check(s == fresh, "B again puts it back"); s.toggleShift(at: noon); check(s.look(at: noon).shift == 0.8, "B turns it on where the look has none"); s.toggleShift(at: noon); check(s == fresh, "and off again")
 for key in 0..<5 { var x = Settings(); x.toggleOn(at: night); [{ x.use(.red) }, { x.use(.day) }, { x.warm(by: 0.05, at: night) }, { x.warm(by: -0.05, at: night) }, { x.toggleShift(at: night) }][key](); check(x.isOn && same(x), "shortcut \(key) turns Ember on when it was off") }
 s = fresh; for _ in 0..<40 { s.warm(by: 0.05, at: evening) }; check(s.look(at: evening).position == 1, "] stops at pure red"); s.warm(by: -0.05, at: evening); check(abs(s.look(at: evening).position - 0.95) < 1e-9, "and [ works right away after that")
 for _ in 0..<40 { s.warm(by: -0.05, at: evening) }; check(s.look(at: evening).position == 0 && same(s), "[ stops at daylight"); s.resume(); check(s == fresh, "the next part of the day undoes shortcuts")
 s.edit(at: evening, preview: nil) { $0.position = 0.5 }; check(s.schedule.evening.look.position == 0.5 && s.schedule.night == fresh.schedule.night, "a slider changes the current part")
 s.edit(at: evening, preview: .late) { $0.white = 0.1 }; check(s.schedule.late.look.white == 0.6, "or the one picked, within limits")
 s = fresh; s.use(.yellow); s.edit(at: evening, preview: nil) { $0.shift = 0.9 }; check(s.yellow.shift == 0.9 && s.schedule == fresh.schedule && s.held == .yellow, "or the set point in use")
-s = fresh; s.warm(by: 0.05, at: evening); s.edit(at: evening, preview: nil) { $0.white = 0.7 }; check(s.schedule.evening.look.position == 0.25 && abs(s.look(at: evening).position - 0.3) < 1e-9, "a temporary change isn't saved with another slider")
+s = fresh; s.warm(by: 0.05, at: evening); s.edit(at: evening, preview: nil) { $0.white = 0.7 }; check(s.schedule.evening.look.position == warmest && abs(s.look(at: evening).position - warmest - 0.05) < 1e-9, "a temporary change isn't saved with another slider")
 s.edit(at: evening, preview: nil) { $0.position = 0.6 }; check(s.nudge == 0 && s.look(at: at(20, 0, s.schedule)).position == 0.6, "moving that slider replaces it")
 s = fresh; s.toggleSchedule(at: evening); check(!s.schedule.enabled && s.look(at: night) == plan.evening.look && s.look(at: noon) == plan.evening.look, "without a schedule the look stays"); s.toggleSchedule(at: night); check(s.look(at: night) == night.look, "and follows it again")
 s = fresh; check(s.appearance(of: plan.late.look, systemIsDark: false).flip == 0, "light screens aren't flipped unless asked")
