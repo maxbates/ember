@@ -18,6 +18,8 @@ Needs a Mac with Apple silicon and macOS 14 or later. It has only been tested on
    Open Anyway.
 4. Click Ember's icon in the menu bar. If it's hidden behind the notch, open Ember again to show the panel.
 
+To update, quit Ember, replace it in Applications, and open it again. Your settings carry over.
+
 Ember never connects to the internet. It estimates sunrise and sunset from your time zone. If you want
 exact times, click the arrow next to a sunset or sunrise time to use your Mac's location. That's the only
 permission it can ask for, and the location stays on your Mac. To remove Ember, quit it and drag it to the Trash.
