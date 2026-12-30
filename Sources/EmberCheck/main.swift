@@ -55,6 +55,10 @@ func compare(_ a: Pipeline, _ b: Pipeline) { let (x, y) = (seen(a), seen(b))
 for k in shifts { for p in stride(from: 0.0, to: 1, by: 0.01) { compare(pipe(p, k), pipe(p + 0.01, k)) } }
 for p in warmths { for k in stride(from: 0.0, to: 1, by: 0.01) { compare(pipe(p, k), pipe(p, k + 0.01)); compare(pipe(p, 0.5, white: 0.6 + k * 0.4), pipe(p, 0.5, white: 0.604 + k * 0.4)) } }
 check(biggest < 0.08, "no slider makes a color jump (largest of 100 steps \(biggest))")
+var even = true
+for p in stride(from: 0.0, through: 1, by: 0.05) { for c in [white, blue, RGB(0.7, 0.8, 1)] { let whole = seen(pipe(p))(c).b
+    for k in stride(from: 0.0, through: 1, by: 0.05) where !close(seen(pipe(p, k))(c).b, whole * Float(1 - k), 0.004) { even = false } } }
+check(even, "blue light shift takes blue away evenly over the whole slider, at any warmth")
 
 // Warming like Night Shift
 /// What Night Shift does to light on this display at each temperature, as macOS reported it, and
@@ -236,6 +240,21 @@ let v23 = #"{"schedule":{"day":{"look":{"brightness":1,"position":0.047},"minute
 old = try load(v23)
 check(old.schedule.late.look == Look(1, shift: 1) && old.red == Look(0.77, shift: 1) && old.yellow == Look(0.318) && old.schedule.night.look == Look(0.77, shift: 1)
     && old.schedule.evening.look == Look(0.318), "version 2.3 settings carry over")
+
+// MARK: History
+
+var h = History(); let t0 = Date(timeIntervalSince1970: 0)
+for i in 0..<300 { h.add(.user, "Edit night warmth", "\(i / 3)", at: t0.addingTimeInterval(Double(i) / 60)) }
+check(h.entries.count == 1 && h.entries[0].text == "99", "a slider drag is one entry, with where it ended")
+h.add(.user, "Edit night white level", "1", at: t0.addingTimeInterval(5)); h.add(.user, "Edit night white level", "2", at: t0.addingTimeInterval(9))
+check(h.entries.count == 3, "other sliders and later drags are their own")
+for i in 0..<5000 { h.add(.system, i % 2 == 0 ? "Mac" : "Displays changed", "\(i)", at: t0.addingTimeInterval(Double(10 + i * 10))) }
+check(h.entries.count == 53 && h.entries[0].subject == "Edit night warmth", "waking up all night doesn't push out what the user did")
+for i in 0..<5000 { h.add(.user, "Shortcut \(i % 7)", "x", at: t0.addingTimeInterval(Double(60000 + i))) }
+check(h.entries.count == 150, "it never holds more than 150 entries")
+h = History(); for _ in 0..<9 { h.add(.system, "Display color", "put back") }
+check(h.entries.count == 1 && h.lines()[0].hasSuffix("(9 times)"), "repeats are counted")
+check(try JSONDecoder().decode(History.self, from: JSONEncoder().encode(h)) == h, "history survives saving")
 
 print(failures == 0 ? "All checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

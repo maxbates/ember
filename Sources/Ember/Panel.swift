@@ -28,6 +28,7 @@ final class PanelController {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         window.title = "Ember"
         window.contentView = NSHostingView(rootView: CanvasView(model: model))
+        model.closePanel = { [weak self] in self?.close() }
     }
 
     func toggle(under button: NSStatusBarButton) {

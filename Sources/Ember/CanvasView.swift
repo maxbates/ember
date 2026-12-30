@@ -349,6 +349,9 @@ struct CanvasView: View {
                 ForEach(["⌃", "⌥", "⌘"], id: \.self) { KeyCap(symbol: $0) }
                 Text("with a key to use a shortcut from any app.")
                 Spacer()
+                Button("Report a problem", action: model.report).buttonStyle(QuietButton())
+                    .help("Opens a GitHub issue in your browser with Ember's recent actions filled in")
+                Text("·").accessibilityHidden(true)
                 Button("Quit") { NSApp.terminate(nil) }.buttonStyle(QuietButton())
             }
             .font(.system(size: 12)).foregroundStyle(theme.secondary)

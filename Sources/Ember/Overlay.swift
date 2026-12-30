@@ -83,6 +83,8 @@ final class OverlayController {
         }
     }
 
+    var status: String { "\(windows.count) of \(NSScreen.screens.count) displays" }
+
     func hide() {
         windows.forEach { $0.close() }
         windows = []

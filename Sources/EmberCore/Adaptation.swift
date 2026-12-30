@@ -34,6 +34,11 @@ struct Adaptation: Sendable {
         return SIMD3(Self.encode((r * v).sum()), Self.encode((g * v).sum()), Self.encode((b * v).sum()))
     }
 
+    /// Only the blue that `apply` gives.
+    func blue(_ c: SIMD3<Float>) -> Float {
+        Self.encode((b * SIMD3(Self.decode(c.x), Self.decode(c.y), Self.decode(c.z))).sum())
+    }
+
     private static let gamma = 2.2
     private static func decode(_ v: Float) -> Float { pow(max(0, v), Float(gamma)) }
     private static func encode(_ v: Float) -> Float { pow(max(0, v), Float(1 / gamma)) }

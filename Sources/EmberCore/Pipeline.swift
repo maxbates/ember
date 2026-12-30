@@ -150,14 +150,19 @@ public struct Pipeline: Equatable, Sendable {
         let white: SIMD3<Float>, display: RGB
         /// Makes up for the light white loses with its blue.
         private let gain: Float, dim: Float
+        /// How much of its blue every color keeps.
+        private let blueKept: Float
 
         init(_ a: Appearance) {
             flip = Pipeline.flip(a.flip).map(Step.init)
             shift = Shift(a.shift, position: a.position)
             warm = Adaptation(a.position)
-            let w = warm.apply(shift.white)
+            blueKept = 1 - Float(a.shift)
+            var w = warm.apply(shift.white)
             gain = 1 / w.x
-            white = w * gain
+            w *= gain
+            w.z = warm.blue([1, 1, 1]) * blueKept
+            white = w
             dim = 1 - Float(a.white)
             let d = white * Float(a.white)
             display = RGB(d.x, d.y, d.z)
@@ -166,7 +171,10 @@ public struct Pipeline: Equatable, Sendable {
         @inline(__always)
         func color(_ c: RGB, pure: UnsafePointer<SIMD3<Float>>) -> RGB {
             let c = flip?.apply(c) ?? c
-            let o = warm.apply(Shift.apply(c, pure: pure, white: shift.white)) * gain
+            var o = warm.apply(Shift.apply(c, pure: pure, white: shift.white)) * gain
+            // Warming takes red and green away from blue. After the shift that would leave no blue at all
+            // within the first part of the slider, so blue is warmed on its own and then turned down evenly.
+            o.z = warm.blue([c.r, c.g, c.b]) * blueKept
             // Relative to white, where the display takes it from.
             func share(_ v: Float, _ w: Float) -> Float { w > 0.001 ? min(1, v / w) : 0 }
             var s = SIMD3(share(o.x, white.x), share(o.y, white.y), share(o.z, white.z))

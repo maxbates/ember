@@ -20,7 +20,7 @@ Needs a Mac with Apple silicon and macOS 14 or later. It has only been tested on
 
 To update, quit Ember, replace it in Applications, and open it again. Your settings carry over.
 
-Ember never connects to the internet. It estimates sunrise and sunset from your time zone. If you want
+Ember never connects to the internet itself. It estimates sunrise and sunset from your time zone. If you want
 exact times, click the arrow next to a sunset or sunrise time to use your Mac's location. That's the only
 permission it can ask for, and the location stays on your Mac. To remove Ember, quit it and drag it to the Trash.
 
@@ -54,6 +54,14 @@ Shortcuts, all with Control-Option-Command:
 | I | Flip light and dark |
 
 Shortcuts change the screen until the next part of your schedule. Only the panel changes what's saved.
+
+## Report a problem
+
+Click **Report a problem** at the bottom of the panel. It opens a new GitHub issue in your browser with your
+settings, the state of your displays and Ember's last actions filled in. Nothing is sent until you submit it,
+and you can edit it first. Issues are public, so it leaves out your location and sun times.
+
+Ember keeps at most 150 recent actions, in `~/Library/Application Support/io.github.maxbates.ember/history.json`.
 
 ## How it works
 

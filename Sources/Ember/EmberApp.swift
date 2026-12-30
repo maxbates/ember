@@ -45,6 +45,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] in self?.statusItem.button?.image = MenuBarIcon.image(position: $0) }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        Log.system("Quit", "")
+        Log.save()
+    }
+
     /// Opening the app again from Finder shows the panel, in case the icon is hidden by the notch.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if !panel.isOpen { togglePanel() }
